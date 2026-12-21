@@ -1,0 +1,3 @@
+waiting for lioev2463564.* ...
+subscribed to lioev2463564.{meta,lidar,imu}
+T_lidar_imu from the recording: t = (0.006253, -0.011775, 0.007645), q = (0.000000, 0.000000, 0.000000, 1.000000)

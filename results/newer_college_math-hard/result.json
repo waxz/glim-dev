@@ -1,0 +1,261 @@
+{
+ "recording": "math-hard.lid",
+ "gt": "ground_truth/gt_math_hard.csv",
+ "config": "~/dev/glim_ref/config/gpu",
+ "kind": "glim",
+ "speed": 0.0,
+ "interp": true,
+ "T_est_gt": [
+  [
+   1.0,
+   0.0,
+   0.0,
+   0.052747
+  ],
+  [
+   0.0,
+   1.0,
+   0.0,
+   0.011775
+  ],
+  [
+   0.0,
+   0.0,
+   1.0,
+   -0.058645
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "lever_arm": true,
+ "accuracy": {
+  "associated": 2429,
+  "gt_poses": 2438,
+  "est_poses": 2429,
+  "coverage": 0.9963084495488105,
+  "duration_s": 242.79743814468384,
+  "gt_length_m": 320.49232916753107,
+  "align": "se3",
+  "ate": {
+   "rmse_m": 0.06920371489314547,
+   "mean_m": 0.06617906484424359,
+   "median_m": 0.064606212807515,
+   "max_m": 0.13085562515118382,
+   "std_m": 0.020235748845870906,
+   "rot_rmse_deg": 0.74210119561467
+  },
+  "rpe": {
+   "1s": {
+    "pairs": 2419,
+    "trans_rmse_m": 0.035153013399821555,
+    "trans_mean_m": 0.030053125388301877,
+    "rot_rmse_deg": 0.6992406336657723
+   },
+   "10s": {
+    "pairs": 2328,
+    "trans_rmse_m": 0.14089351325626898,
+    "trans_mean_m": 0.12467577507444624,
+    "rot_rmse_deg": 0.8698982492616273
+   }
+  }
+ },
+ "runs": [
+  {
+   "front_end": {
+    "lidar_frames": 2440,
+    "imu": 24398,
+    "lidar_rejected": 0,
+    "imu_rejected": 0,
+    "input_s": 44.21,
+    "wall_s": 44.4,
+    "modules": [
+     "libodometry_estimation_gpu.so",
+     "libsub_mapping.so",
+     "libglobal_mapping.so"
+    ],
+    "cuda": true,
+    "out": "<data>/eval/glim_gpu_math-hard_x3/run0"
+   },
+   "loader": {
+    "lidar": 2440,
+    "imu": 24398,
+    "odom": 0,
+    "wall_s": 44.079,
+    "data_s": 244.084,
+    "speed_achieved": 5.54,
+    "waits": 75407,
+    "stopped": false
+   },
+   "wall_s": 46.394500732421875,
+   "traj_sha1": {
+    "odom": "305e2f990e0c9fdd97d96c55e061ad175b8f0ecf",
+    "traj": "023054cdf0292a1423b805555cd55b827076564a"
+   }
+  },
+  {
+   "front_end": {
+    "lidar_frames": 2440,
+    "imu": 24398,
+    "lidar_rejected": 0,
+    "imu_rejected": 0,
+    "input_s": 64.13,
+    "wall_s": 64.49,
+    "modules": [
+     "libodometry_estimation_gpu.so",
+     "libsub_mapping.so",
+     "libglobal_mapping.so"
+    ],
+    "cuda": true,
+    "out": "<data>/eval/glim_gpu_math-hard_x3/run1"
+   },
+   "loader": {
+    "lidar": 2440,
+    "imu": 24398,
+    "odom": 0,
+    "wall_s": 63.553,
+    "data_s": 244.084,
+    "speed_achieved": 3.84,
+    "waits": 108550,
+    "stopped": false
+   },
+   "wall_s": 66.37741041183472,
+   "traj_sha1": {
+    "odom": "45bfeb987fea5479cc320522e04d8d1e8fe89d77",
+    "traj": "4035949a872d99db46af957978e63f0df3bf8a89"
+   }
+  },
+  {
+   "front_end": {
+    "lidar_frames": 2440,
+    "imu": 24398,
+    "lidar_rejected": 0,
+    "imu_rejected": 0,
+    "input_s": 43.86,
+    "wall_s": 44.09,
+    "modules": [
+     "libodometry_estimation_gpu.so",
+     "libsub_mapping.so",
+     "libglobal_mapping.so"
+    ],
+    "cuda": true,
+    "out": "<data>/eval/glim_gpu_math-hard_x3/run2"
+   },
+   "loader": {
+    "lidar": 2440,
+    "imu": 24398,
+    "odom": 0,
+    "wall_s": 43.653,
+    "data_s": 244.084,
+    "speed_achieved": 5.59,
+    "waits": 74397,
+    "stopped": false
+   },
+   "wall_s": 46.053903102874756,
+   "traj_sha1": {
+    "odom": "143c050bc28f77306bed135e039a19c4e50cbd90",
+    "traj": "99b770409168a7270d380ed16d67fe1ba5e51ec2"
+   }
+  }
+ ],
+ "per_run": [
+  {
+   "odom": {
+    "ate_rmse_m": 0.0772998158374653,
+    "rpe_10s_m": 0.1406294467263158
+   },
+   "traj": {
+    "ate_rmse_m": 0.06920371489314547,
+    "rpe_10s_m": 0.14089351325626898
+   }
+  },
+  {
+   "odom": {
+    "ate_rmse_m": 0.06319685867795673,
+    "rpe_10s_m": 0.1397386190066943
+   },
+   "traj": {
+    "ate_rmse_m": 0.06506146526593425,
+    "rpe_10s_m": 0.14012677693386144
+   }
+  },
+  {
+   "odom": {
+    "ate_rmse_m": 0.08258643590185781,
+    "rpe_10s_m": 0.1401696603565664
+   },
+   "traj": {
+    "ate_rmse_m": 0.06845450056350669,
+    "rpe_10s_m": 0.1399498922338264
+   }
+  }
+ ],
+ "identical": false,
+ "accuracy_all": {
+  "odom": {
+   "associated": 2429,
+   "gt_poses": 2438,
+   "est_poses": 2429,
+   "coverage": 0.9963084495488105,
+   "duration_s": 242.79743814468384,
+   "gt_length_m": 320.49232916753107,
+   "align": "se3",
+   "ate": {
+    "rmse_m": 0.0772998158374653,
+    "mean_m": 0.07314864447206341,
+    "median_m": 0.07201773010259795,
+    "max_m": 0.1500887410477095,
+    "std_m": 0.024990745095049043,
+    "rot_rmse_deg": 0.8109263879747123
+   },
+   "rpe": {
+    "1s": {
+     "pairs": 2419,
+     "trans_rmse_m": 0.03483343150984324,
+     "trans_mean_m": 0.0298286586756271,
+     "rot_rmse_deg": 0.6998101553517503
+    },
+    "10s": {
+     "pairs": 2328,
+     "trans_rmse_m": 0.1406294467263158,
+     "trans_mean_m": 0.12434154282497065,
+     "rot_rmse_deg": 0.8798842507126502
+    }
+   }
+  },
+  "traj": {
+   "associated": 2429,
+   "gt_poses": 2438,
+   "est_poses": 2429,
+   "coverage": 0.9963084495488105,
+   "duration_s": 242.79743814468384,
+   "gt_length_m": 320.49232916753107,
+   "align": "se3",
+   "ate": {
+    "rmse_m": 0.06920371489314547,
+    "mean_m": 0.06617906484424359,
+    "median_m": 0.064606212807515,
+    "max_m": 0.13085562515118382,
+    "std_m": 0.020235748845870906,
+    "rot_rmse_deg": 0.74210119561467
+   },
+   "rpe": {
+    "1s": {
+     "pairs": 2419,
+     "trans_rmse_m": 0.035153013399821555,
+     "trans_mean_m": 0.030053125388301877,
+     "rot_rmse_deg": 0.6992406336657723
+    },
+    "10s": {
+     "pairs": 2328,
+     "trans_rmse_m": 0.14089351325626898,
+     "trans_mean_m": 0.12467577507444624,
+     "rot_rmse_deg": 0.8698982492616273
+    }
+   }
+  }
+ }
+}
