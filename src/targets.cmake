@@ -32,3 +32,4 @@ target_link_options(glim_fastmq PRIVATE -Wl,--disable-new-dtags)
 add_executable(loader3d third_party/lio/src/loader3d.cc)
 target_include_directories(loader3d PRIVATE ${LIO_MSGS_INCLUDE_DIR} ${FASTMQ_INCLUDE_DIR})
 target_link_libraries(loader3d PRIVATE Threads::Threads rt)
+target_compile_options(glim_fastmq PRIVATE -g)  # line numbers in backtraces

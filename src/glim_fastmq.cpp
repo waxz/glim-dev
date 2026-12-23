@@ -1,6 +1,6 @@
 // glim_fastmq: GLIM (github.com/koide3/glim) without ROS, on the lio topics (third_party/lio/include/lio_msgs.hpp).
 //
-//   glim_fastmq --config CONFIG_DIR [--prefix lio] [--out DIR] [--extrinsic meta|config]
+//   glim_fastmq --config CONFIG_DIR [--prefix lio] [--out DIR] [--extrinsic meta|config] [--odometry-only] [--imu-offset S] [--pub OUT]
 //
 // What glim_ros's GlimROS does, with fastmq in place of the ROS subscribers: the same modules (loaded by name from
 // the configuration), the same order (preprocess -> odometry -> sub mapping -> global mapping), the same throttling as
@@ -12,9 +12,18 @@
 //              intensity, ring), PREFIX.imu (ImuMsg)
 //   extrinsic  meta: T_lidar_imu = (the recording's T_imu_lidar)^-1, written into OUT/config/config_sensors.json, a copy
 //              of CONFIG_DIR, so the run keeps the configuration it used; config: CONFIG_DIR's value as it is
-//   outputs    OUT/config/, OUT/dump/ (GLIM's save), a JSON summary on stdout
+//   outputs    OUT/config/, OUT/dump/ (GLIM's save), OUT/odom_marg.txt (TUM: each frame's IMU pose as it leaves the
+//              odometry's fixed-lag smoother, i.e. final; the odometry alone), a JSON summary on stdout (with the
+//              process's CPU time)
+//   --odometry-only  no sub mapping, no global mapping: the odometry's cost alone
+//   --imu-offset S   added to every IMU stamp (glim_ros's imu_time_offset): an IMU clock S seconds off the lidar's
+//   --pub OUT        publish as lio_ref does (lio_msgs.hpp), never blocking (a message nobody took is dropped, counted):
+//                    OUT.odom the IMU pose and velocity of each estimated frame, OUT.scan its deskewed points in the
+//                    world frame, OUT.diag a LioDiag from what GLIM knows (points, state, biases, pose sigmas; the
+//                    fields it has no equivalent for are 0); then OUT/traj.tum, the odometry's final poses
 #include <dlfcn.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 
 #include <chrono>
 #include <cstdio>
@@ -78,13 +87,20 @@ glim::RawPoints::Ptr convert_frame(const uint8_t* data, size_t size) {
 
 int main(int argc, char** argv) {
   std::string config, prefix = "lio", out_dir = ".", extrinsic = "meta";
+  bool odom_only = false;
+  std::string pub_prefix;
+  double imu_offset = 0.0;
   for (int a = 1; a < argc; ++a) {
     const std::string s = argv[a];
     if (s == "--config" && a + 1 < argc) config = argv[++a];
     else if (s == "--prefix" && a + 1 < argc) prefix = argv[++a];
     else if (s == "--out" && a + 1 < argc) out_dir = argv[++a];
     else if (s == "--extrinsic" && a + 1 < argc) extrinsic = argv[++a];
-    else { std::fprintf(stderr, "usage: %s --config CONFIG_DIR [--prefix lio] [--out DIR] [--extrinsic meta|config]\n", argv[0]); return 2; }
+    else if (s == "--odometry-only") odom_only = true;
+    else if (s == "--pub" && a + 1 < argc) pub_prefix = argv[++a];
+    else if (s == "--imu-offset" && a + 1 < argc) imu_offset = std::atof(argv[++a]);
+    else { std::fprintf(stderr, "usage: %s --config CONFIG_DIR [--prefix lio] [--out DIR] [--extrinsic meta|config] "
+                         "[--odometry-only] [--imu-offset S] [--pub OUT]\n", argv[0]); return 2; }
   }
   if (config.empty() || !fs::exists(fs::path(config) / "config.json")) {
     std::fprintf(stderr, "--config: a GLIM configuration directory (with config.json)\n");
@@ -102,6 +118,17 @@ int main(int argc, char** argv) {
   fastmq::ArenaSubscriber<lm::kArenaCap, lm::kArenaBytes> lidar_sub(lm::topic(prefix, "lidar"), so);
   fastmq::InlineSubscriber<SmallBlob, lm::kSmallCap> imu_sub(lm::topic(prefix, "imu"), so);
   std::fprintf(stderr, "subscribed to %s.{meta,lidar,imu}\n", prefix.c_str());
+  using DiagBlob = fastmq::Blob<lm::kDiagBytes>;
+  std::unique_ptr<fastmq::InlinePublisher<SmallBlob, lm::kSmallCap>> odom_pub;
+  std::unique_ptr<fastmq::InlinePublisher<DiagBlob, lm::kDiagCap>> diag_pub;
+  std::unique_ptr<fastmq::ArenaPublisher<lm::kArenaCap, lm::kArenaBytes>> scan_pub;
+  if (!pub_prefix.empty()) {
+    for (const char* t : {"odom", "scan", "diag"}) shm_unlink(lm::topic(pub_prefix, t).c_str());
+    odom_pub = std::make_unique<fastmq::InlinePublisher<SmallBlob, lm::kSmallCap>>(lm::topic(pub_prefix, "odom"));
+    diag_pub = std::make_unique<fastmq::InlinePublisher<DiagBlob, lm::kDiagCap>>(lm::topic(pub_prefix, "diag"));
+    scan_pub = std::make_unique<fastmq::ArenaPublisher<lm::kArenaCap, lm::kArenaBytes>>(lm::topic(pub_prefix, "scan"));
+    std::fprintf(stderr, "publishing on %s.{odom,scan,diag}\n", pub_prefix.c_str());  // readers attach after this line
+  }
   std::fflush(stderr);
 
   // ---- the configuration: a copy in OUT/config, with the recording's extrinsic
@@ -159,8 +186,8 @@ int main(int argc, char** argv) {
     return glim::Config(glim::GlobalConfig::get_config_path(cfg_name)).param<std::string>(key, "so_name", dflt);
   };
   const std::string odom_so = module_name("config_odometry", "odometry_estimation", "libodometry_estimation_cpu.so");
-  const std::string sub_so = module_name("config_sub_mapping", "sub_mapping", "libsub_mapping.so");
-  const std::string glob_so = module_name("config_global_mapping", "global_mapping", "libglobal_mapping.so");
+  const std::string sub_so = odom_only ? "" : module_name("config_sub_mapping", "sub_mapping", "libsub_mapping.so");
+  const std::string glob_so = odom_only ? "" : module_name("config_global_mapping", "global_mapping", "libglobal_mapping.so");
   spdlog::info("modules: {}, {}, {}", odom_so, sub_so, glob_so);
 
   auto time_keeper = std::make_unique<glim::TimeKeeper>();
@@ -181,9 +208,71 @@ int main(int argc, char** argv) {
     global_mapping = std::make_unique<glim::AsyncGlobalMapping>(g);
   }
 
+  std::vector<std::pair<double, Eigen::Isometry3d>> odom_marg;  // the odometry's final poses
+  long n_pub = 0, n_odom_drop = 0, n_scan_drop = 0, n_diag_drop = 0;
+  double last_pub_stamp = -1;
+  auto publish = [&](const glim::EstimationFrame::ConstPtr& f) {  // --pub: one estimated frame
+    const Eigen::Isometry3d& T = f->T_world_imu;
+    const Eigen::Quaterniond q(T.linear());
+    SmallBlob ob;
+    lm::OdomMsg om{};
+    om.stamp = f->stamp;
+    for (int k = 0; k < 3; ++k) om.p[k] = T.translation()(k), om.v[k] = f->v_world_imu(k);
+    om.q[0] = q.x(), om.q[1] = q.y(), om.q[2] = q.z(), om.q[3] = q.w();
+    om.seq = (uint32_t)n_pub;
+    ob.size = sizeof om, ob.type = lm::DATA, ob.timestamp_ns = 0;
+    std::memcpy(ob.data, &om, sizeof om);
+    if (!odom_pub->publish(ob, std::chrono::milliseconds(0))) ++n_odom_drop;
+    // the deskewed cloud when it has host points (a GPU frame may keep them on the device only), else the
+    // preprocessed one (host, lidar frame)
+    const bool deskewed = f->frame && f->frame->points && f->frame->size() > 0;
+    const size_t np = deskewed ? f->frame->size() : (f->raw_frame ? f->raw_frame->points.size() : 0);
+    const size_t stride = std::max<size_t>(1, np / 30000), n = np / stride;
+    const size_t bytes = sizeof(lm::LidarHead) + n * sizeof(lm::Point);
+    fastmq::ArenaPublisher<lm::kArenaCap, lm::kArenaBytes>::ClaimedFrame fr{};
+    if (n > 0 && scan_pub->try_claim(bytes, fr)) {
+      lm::LidarHead h{lm::kVersion, (uint32_t)n_pub, (uint32_t)n, 0, f->stamp, 0.0};
+      std::memcpy(fr.payload_ptr, &h, sizeof h);
+      auto* pts = reinterpret_cast<lm::Point*>(fr.payload_ptr + sizeof h);
+      const Eigen::Isometry3d Ts = deskewed ? f->T_world_sensor() : Eigen::Isometry3d(T * f->T_lidar_imu.inverse());
+      for (size_t i = 0; i < n; ++i) {
+        const Eigen::Vector4d& pt = deskewed ? f->frame->points[i * stride] : f->raw_frame->points[i * stride];
+        const Eigen::Vector3d w = Ts * pt.head<3>();
+        pts[i] = {(float)w.x(), (float)w.y(), (float)w.z(), 0.f, 0, 0};
+      }
+      scan_pub->publish(fr, lm::DATA, (uint32_t)n, 0, 0);
+    } else if (n > 0) {
+      ++n_scan_drop;
+    }
+    lm::LioDiag d{};
+    d.version = lm::kDiagVersion, d.seq = (uint32_t)n_pub, d.stamp = f->stamp;
+    d.points_in = f->raw_frame ? (uint32_t)f->raw_frame->size() : 0;
+    d.points_down = (uint32_t)np;
+    const Eigen::Matrix3d R = T.linear();
+    const double rpy[3] = {std::atan2(R(2, 1), R(2, 2)), -std::asin(std::max(-1.0, std::min(1.0, R(2, 0)))), std::atan2(R(1, 0), R(0, 0))};
+    for (int k = 0; k < 3; ++k) {
+      d.p[k] = T.translation()(k), d.v[k] = f->v_world_imu(k), d.rpy[k] = rpy[k];
+      d.ba[k] = f->imu_bias(k), d.bg[k] = f->imu_bias(3 + k);  // GTSAM's bias: accelerometer, then gyro
+      d.sigma_r[k] = (float)std::sqrt(std::max(0.0, f->pose_cov(k, k)));         // Pose3: rotation first
+      d.sigma_p[k] = (float)std::sqrt(std::max(0.0, f->pose_cov(3 + k, 3 + k)));
+    }
+    d.flags = np == 0 ? (uint32_t)lm::NO_POINTS : 0u;
+    d.period_s = last_pub_stamp < 0 ? 0.f : (float)(f->stamp - last_pub_stamp);
+    last_pub_stamp = f->stamp;
+    DiagBlob db;
+    db.size = sizeof d, db.type = lm::DATA, db.timestamp_ns = 0;
+    std::memcpy(db.data, &d, sizeof d);
+    if (!diag_pub->publish(db, std::chrono::milliseconds(0))) ++n_diag_drop;
+    ++n_pub;
+  };
   auto pass_results = [&]() {  // GlimROS::timer_callback
     std::vector<glim::EstimationFrame::ConstPtr> est, marg;
     odometry->get_results(est, marg);
+    if (odom_pub)
+      for (const auto& f : est)
+        if (f) publish(f);  // the results may hold empty entries
+    for (const auto& f : marg)
+      if (f) odom_marg.emplace_back(f->stamp, f->T_world_imu);
     if (!sub_mapping) return;
     for (const auto& f : marg) sub_mapping->insert_frame(f);
     for (const auto& s : sub_mapping->get_results())
@@ -204,6 +293,7 @@ int main(int argc, char** argv) {
       if (ib->type == lm::END) { end_imu = true; break; }
       lm::ImuMsg m;
       std::memcpy(&m, ib->data, sizeof m);
+      m.stamp += imu_offset;
       const Eigen::Vector3d acc(m.acc[0], m.acc[1], m.acc[2]), gyro(m.gyro[0], m.gyro[1], m.gyro[2]);
       if (!time_keeper->validate_imu_stamp(m.stamp)) { ++n_imu_bad; continue; }
       odometry->insert_imu(m.stamp, acc, gyro);
@@ -246,14 +336,30 @@ int main(int argc, char** argv) {
     }
   }
   const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+  for (const char* name : {"odom_marg.txt", "traj.tum"}) {
+    if (std::string(name) == "traj.tum" && !odom_pub) continue;
+    std::ofstream f(out / name);
+    f.precision(9);
+    for (const auto& [t, T] : odom_marg) {
+      const Eigen::Quaterniond q(T.linear());
+      const Eigen::Vector3d p = T.translation();
+      f << std::fixed << t << " " << p.x() << " " << p.y() << " " << p.z() << " " << q.x() << " " << q.y() << " " << q.z()
+        << " " << q.w() << "\n";
+    }
+  }
+  rusage ru{};
+  getrusage(RUSAGE_SELF, &ru);
+  const double cpu_s = ru.ru_utime.tv_sec + ru.ru_stime.tv_sec + 1e-6 * (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec);
   const fs::path dump = out / "dump";
   if (global_mapping) {
     fs::create_directories(dump);
     global_mapping->save(dump.string());
   }
   std::printf("{\"lidar_frames\": %ld, \"imu\": %ld, \"lidar_rejected\": %ld, \"imu_rejected\": %ld, \"input_s\": %.2f, "
-              "\"wall_s\": %.2f, \"modules\": [\"%s\", \"%s\", \"%s\"], \"cuda\": %s, \"out\": \"%s\"}\n",
-              n_lidar, n_imu, n_lidar_bad, n_imu_bad, input_s, wall, odom_so.c_str(), sub_so.c_str(), glob_so.c_str(),
+              "\"wall_s\": %.2f, \"cpu_s\": %.2f, \"odom_poses\": %zu, \"scans_processed\": %ld, \"odom_dropped\": %ld, "
+              "\"scan_dropped\": %ld, \"diag_dropped\": %ld, \"modules\": [\"%s\", \"%s\", \"%s\"], \"cuda\": %s, \"out\": \"%s\"}\n",
+              n_lidar, n_imu, n_lidar_bad, n_imu_bad, input_s, wall, cpu_s, odom_marg.size(), n_pub, n_odom_drop, n_scan_drop,
+              n_diag_drop, odom_so.c_str(), sub_so.c_str(), glob_so.c_str(),
 #ifdef GLIM_REF_CUDA
               "true",
 #else

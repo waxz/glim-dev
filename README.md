@@ -59,6 +59,12 @@ build/bin/loader3d my.lid --prefix lio --speed 0      # 0: as fast as GLIM takes
 - **Configurations:**
   - `config/gpu`: GLIM's stock configuration, as in its paper.
   - `config/cpu`: its documented CPU variant (CPU odometry, pass-through sub mapping, pose-graph global mapping).
+  - `config/gpu_*`: variants of `config/gpu` from the Newer College experiments (slam-dev `docs/glim_lessons.md`):
+    `gpu_adaptive` (odometry voxels from 0.1 m near to 0.5 m far, by range 1-13 m), `gpu_fine` (0.1 m voxels, 0.25 m input
+    downsampling), `gpu_2024` (loose initialisation, voxels up to 0.25 m), `gpu_near1` (points under 1 m dropped),
+    `gpu_ncdfile` (the dataset file's lidar-IMU extrinsic; use with `--extrinsic config`).
+- **Options:** `--odometry-only` (no mapping), `--imu-offset S` (added to the IMU stamps), `--pub OUT` (live poses, scans and
+  diagnostics on fastmq, as lio_ref publishes them).
 - **Extrinsic:** the recording's T_imu_lidar is inverted into `T_lidar_imu` in the run's copy of the configuration
   (`out/config`). `--extrinsic config` keeps the file's value.
 - **Outputs:** in `out/dump`, GLIM's own save:
