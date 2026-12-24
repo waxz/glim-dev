@@ -21,10 +21,13 @@
 //                    OUT.odom the IMU pose and velocity of each estimated frame, OUT.scan its deskewed points in the
 //                    world frame, OUT.diag a LioDiag from what GLIM knows (points, state, biases, pose sigmas; the
 //                    fields it has no equivalent for are 0); then OUT/traj.tum, the odometry's final poses
+//   --odom-poses TUM  experiment: the mapping gets these IMU poses instead of the odometry's (one per frame, at the frame's
+//                    stamp, in a gravity-aligned world; frames without one are dropped); velocities by differences
 #include <dlfcn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -88,7 +91,7 @@ glim::RawPoints::Ptr convert_frame(const uint8_t* data, size_t size) {
 int main(int argc, char** argv) {
   std::string config, prefix = "lio", out_dir = ".", extrinsic = "meta";
   bool odom_only = false;
-  std::string pub_prefix;
+  std::string pub_prefix, odom_poses;
   double imu_offset = 0.0;
   for (int a = 1; a < argc; ++a) {
     const std::string s = argv[a];
@@ -97,10 +100,11 @@ int main(int argc, char** argv) {
     else if (s == "--out" && a + 1 < argc) out_dir = argv[++a];
     else if (s == "--extrinsic" && a + 1 < argc) extrinsic = argv[++a];
     else if (s == "--odometry-only") odom_only = true;
+    else if (s == "--odom-poses" && a + 1 < argc) odom_poses = argv[++a];
     else if (s == "--pub" && a + 1 < argc) pub_prefix = argv[++a];
     else if (s == "--imu-offset" && a + 1 < argc) imu_offset = std::atof(argv[++a]);
     else { std::fprintf(stderr, "usage: %s --config CONFIG_DIR [--prefix lio] [--out DIR] [--extrinsic meta|config] "
-                         "[--odometry-only] [--imu-offset S] [--pub OUT]\n", argv[0]); return 2; }
+                         "[--odometry-only] [--imu-offset S] [--pub OUT] [--odom-poses TUM]\n", argv[0]); return 2; }
   }
   if (config.empty() || !fs::exists(fs::path(config) / "config.json")) {
     std::fprintf(stderr, "--config: a GLIM configuration directory (with config.json)\n");
@@ -265,6 +269,31 @@ int main(int argc, char** argv) {
     if (!diag_pub->publish(db, std::chrono::milliseconds(0))) ++n_diag_drop;
     ++n_pub;
   };
+  std::vector<std::pair<double, Eigen::Isometry3d>> ext;  // --odom-poses
+  long n_ext = 0, n_ext_missing = 0;
+  if (!odom_poses.empty()) {
+    std::ifstream f(odom_poses);
+    double t, x, y, z, qx, qy, qz, qw;
+    while (f >> t >> x >> y >> z >> qx >> qy >> qz >> qw) {
+      Eigen::Isometry3d T = Eigen::Isometry3d::Identity();
+      T.translation() << x, y, z;
+      T.linear() = Eigen::Quaterniond(qw, qx, qy, qz).normalized().toRotationMatrix();
+      ext.emplace_back(t, T);
+    }
+    if (ext.size() < 3) { std::fprintf(stderr, "--odom-poses: no poses in %s\n", odom_poses.c_str()); return 1; }
+  }
+  auto replace_pose = [&](const glim::EstimationFrame::ConstPtr& f) -> glim::EstimationFrame::ConstPtr {
+    if (ext.empty() || !f) return f;
+    auto it = std::lower_bound(ext.begin(), ext.end(), f->stamp - 1e-3, [](const auto& e, double t) { return e.first < t; });
+    if (it == ext.end() || std::abs(it->first - f->stamp) > 1e-3) { ++n_ext_missing; return nullptr; }
+    const auto a = it == ext.begin() ? it : it - 1, b = it + 1 == ext.end() ? it : it + 1;
+    auto c = f->clone();
+    c->T_world_imu = it->second;
+    c->T_world_lidar = it->second * f->T_lidar_imu.inverse();
+    c->v_world_imu = (b->second.translation() - a->second.translation()) / (b->first - a->first);
+    ++n_ext;
+    return c;
+  };
   auto pass_results = [&]() {  // GlimROS::timer_callback
     std::vector<glim::EstimationFrame::ConstPtr> est, marg;
     odometry->get_results(est, marg);
@@ -274,7 +303,10 @@ int main(int argc, char** argv) {
     for (const auto& f : marg)
       if (f) odom_marg.emplace_back(f->stamp, f->T_world_imu);
     if (!sub_mapping) return;
-    for (const auto& f : marg) sub_mapping->insert_frame(f);
+    for (const auto& f : marg) {
+      const auto g = replace_pose(f);
+      if (g || ext.empty()) sub_mapping->insert_frame(g);
+    }
     for (const auto& s : sub_mapping->get_results())
       if (global_mapping) global_mapping->insert_submap(s);
   };
@@ -347,6 +379,7 @@ int main(int argc, char** argv) {
         << " " << q.w() << "\n";
     }
   }
+  if (!ext.empty()) std::fprintf(stderr, "--odom-poses: %ld frames replaced, %ld without a pose dropped\n", n_ext, n_ext_missing);
   rusage ru{};
   getrusage(RUSAGE_SELF, &ru);
   const double cpu_s = ru.ru_utime.tv_sec + ru.ru_stime.tv_sec + 1e-6 * (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec);
